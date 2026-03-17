@@ -1,8 +1,8 @@
 ---
 name: paper-writing
 description: This skill should be used when the user asks to "write a paper", "撰写论文", "学术论文", "help me write a research paper", "start a paper", or needs systematic academic writing guidance from research ideation to publication-ready manuscript.
-version: 3.0.0
-tools: Read, Write, Edit, Glob, Grep, WebSearch, WebFetch, TaskCreate, TaskUpdate, TaskList, TaskGet
+version: 4.0.0
+tools: Read, Write, Edit, Glob, Grep, WebSearch, WebFetch, Task, TaskCreate, TaskUpdate, TaskList, TaskGet
 ---
 
 # 论文写作方法论
@@ -220,6 +220,74 @@ paper/
 
 ---
 
+## 多 Agent 架构
+
+论文写作上下文消耗巨大，采用主 Agent + Subagent 分工协作的架构：
+
+```
+主 Agent（总指挥）
+├── 文献 Agent      ← 负责阶段一：搜索、阅读、记笔记
+├── 实验 Agent      ← 负责阶段三中的实验章节
+└── 主 Agent 直接负责：需求分析、框架搭建、方法/引言/摘要写作、审视迭代
+```
+
+**核心规则：Subagent 通过文件交接，不通过上下文传递。**
+
+- 文献 Agent 的输出是 `literature_notes.md` 和 `field_analysis.md`，主 Agent 读文件获取结果
+- 实验 Agent 的输出是 `paper.md` 中的实验章节草稿，主 Agent 读文件后整合
+- 每个 Subagent 任务完成后销毁，上下文不积累
+
+### 文献 Agent 调用规范
+
+调用时机：阶段一开始时，主 Agent 用 Task 工具启动，类型为 `general-purpose`。
+
+指令模板（必须具体，不能模糊）：
+```
+你是文献调研 Agent。请完成以下任务：
+
+研究领域：[具体领域]
+工作目录：[paper/ 目录路径]
+
+任务：
+1. 用 WebSearch 搜索以下关键词（每个关键词都要搜）：
+   - [领域] survey 2024
+   - [领域] state of the art
+   - [领域] open problems
+   - [领域] benchmark
+   - best [领域] method NeurIPS/CVPR 2024
+2. 用 WebFetch 读取搜索结果中最重要的 8-10 个页面
+3. 将每篇文献按固定模板记入 literature_notes.md：
+   - 问题 / 方法 / 关键设计 / 结果 / 局限 / 启发
+4. 将领域分析写入 field_analysis.md：
+   - 核心争议、发展脉络、性能瓶颈
+5. 最后在 field_analysis.md 末尾回答阶段一自检的 6 个问题
+
+完成后不需要汇报，主 Agent 会读取文件获取结果。
+```
+
+### 实验 Agent 调用规范
+
+调用时机：阶段三，方法章节写完后，主 Agent 用 Task 工具启动。
+
+指令模板：
+```
+你是实验写作 Agent。请完成以下任务：
+
+工作目录：[paper/ 目录路径]
+请先读取 paper.md 中的方法章节和框架，以及 literature_notes.md 中的相关实验信息。
+
+任务：
+1. 根据方法章节，设计完整的实验方案（数据集、基线、指标、实现细节）
+2. 将用户已有的实验数据整理为规范的对比表格（数据来源：[说明用户提供了什么]）
+3. 设计消融实验表格（逐一验证每个关键模块）
+4. 在 paper.md 的实验章节中填写完整内容
+5. 每个实验结果都要有 1-2 句文字分析（不只是表格）
+
+完成后不需要汇报，主 Agent 会读取文件获取结果。
+```
+
+---
+
 ## 行动指南
 
 当用户调用此 skill 时：
@@ -231,25 +299,26 @@ paper/
 - 目标期刊 / 会议？
 
 **第二步：规划任务**
-用 TaskCreate 创建任务列表，阶段一必须拆细（每篇文献、每次搜索都是独立任务）：
-- 搜索并筛选领域综述和标杆论文
-- 阅读并记录文献笔记（每篇单独一个任务）
-- 搜索领域博客和技术解读
-- 整理领域核心争议（写入 field_analysis.md）
-- 梳理发展脉络（写入 field_analysis.md）
-- 完成阶段一自检（6 个问题），汇报用户确认方向
-- 确定核心叙事
-- 搭建 paper.md 框架
-- 填充方法章节
-- 填充实验章节
-- 填充相关工作
-- 填充引言和摘要
-- 审视与迭代（循环直到通过审查清单）
+用 TaskCreate 创建任务列表：
+- 启动文献 Agent，完成阶段一调研
+- 阅读 field_analysis.md，验证阶段一完成标准，汇报用户确认方向
+- 确定核心叙事，搭建 paper.md 框架（主 Agent 执行）
+- 填充方法章节（主 Agent 执行）
+- 启动实验 Agent，完成实验章节
+- 填充相关工作、引言、摘要（主 Agent 执行）
+- 审视与迭代（主 Agent 执行，循环直到通过审查清单）
 
-**第三步：执行阶段一，严格对照完成标准**
-不走马观花。阶段一结束时，将 6 个自检问题的回答写出来，汇报给用户，请用户确认研究方向后再继续。
+**第三步：启动文献 Agent**
+按文献 Agent 调用规范，用 Task 工具启动，等待完成后读取输出文件，对照阶段一完成标准自检，汇报用户确认研究方向。
 
-**第四步：逐阶段推进，每阶段汇报完成标准的通过情况**
+**第四步：主 Agent 搭建框架**
+读取 `field_analysis.md` 和 `literature_notes.md`，从第一手资料出发确定核心叙事，搭建 `paper.md` 框架，经用户确认后继续。
+
+**第五步：主 Agent 写方法，启动实验 Agent**
+主 Agent 写完方法章节后，按实验 Agent 调用规范启动，等待完成后读取实验章节内容。
+
+**第六步：主 Agent 完成剩余内容并迭代**
+写相关工作（从 `literature_notes.md` 提炼）→ 写引言和摘要 → 审视迭代，直到通过审查清单。
 
 ---
 
